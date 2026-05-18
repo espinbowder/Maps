@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Germany Major Rivers Map</title>
+ 
+  <link href="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.css" rel="stylesheet" />
+ 
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+ 
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+ 
+    .panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      background: rgba(255,255,255,0.95);
+      padding: 12px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+      max-width: 320px;
+    }
+ 
+    .panel h2 {
+      margin: 0 0 8px 0;
+      font-size: 18px;
+    }
+ 
+    .panel p {
+      margin: 6px 0;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+ 
+    .upload-section {
+      margin-top: 10px;
+    }
+ 
+    input[type="file"] {
+      width: 100%;
+      margin-top: 6px;
+    }
+ 
+    .legend {
+      margin-top: 10px;
+      font-size: 12px;
+    }
+ 
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+ 
+    .legend-line {
+      width: 30px;
+      height: 3px;
+      margin-right: 8px;
+      background: #0b4fa2;
+    }
+ 
+    .legend-border {
+      width: 30px;
+      height: 10px;
+      margin-right: 8px;
+      border: 2px solid #111;
+      background: transparent;
+      box-sizing: border-box;
+    }
+  </style>
+</head>
+<body>
+ 
+<div id="map"></div>
+ 
+<div class="panel">
+  <h2>Germany Major Rivers</h2>
+ 
+  <p>
+    Interactive MapLibre map using open-source data.
+  </p>
+ 
+  <div class="legend">
+    <div class="legend-item">
+      <div class="legend-line"></div>
+      <span>Major rivers</span>
+    </div>
+ 
+    <div class="legend-item">
+      <div class="legend-border"></div>
+      <span>Germany outline</span>
+    </div>
+  </div>
+ 
+  <div class="upload-section">
+    <strong>Upload geodata</strong>
+    <p>Supported formats:</p>
+    <ul style="margin-top:4px; padding-left:18px; font-size:13px;">
+      <li>GeoJSON (.geojson / .json)</li>
+      <li>KMZ (.kmz)</li>
+      <li>Zipped Shapefile (.zip)</li>
+    </ul>
+ 
+    <input type="file" id="fileInput" accept=".geojson,.json,.kmz,.zip" />
+  </div>
+</div>
+ 
+<script src="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/shpjs@latest/dist/shp.min.js"></script>
+<script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+ 
+<script>
+  // =========================
+  // MAP INITIALISATION
+  // =========================
+ 
+  const map = new maplibregl.Map({
+    container: 'map',
+ 
+    style: {
+      version: 8,
+      sources: {
+        osm: {
+          type: 'raster',
+          tiles: [
+            'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+          ],
+          tileSize: 256,
+          attribution: '© OpenStreetMap Contributors'
+        }
+      },
+      layers: [
+        {
+          id: 'osm',
+          type: 'raster',
+          source: 'osm'
+        }
+      ]
+    },
+ 
+    center: [10.4, 51.2],
+    zoom: 5.5
+  });
+ 
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+ 
+  // =========================
+  // DATA URLS
+  // =========================
+ 
+  // Germany outline
+  const germanyBoundaryURL =
+    'https://raw.githubusercontent.com/johan/world.geo.json/master/countries/DEU.geo.json';
+ 
+  // Major European rivers GeoJSON
+  // Includes Rhine, Elbe, Danube, Weser, Oder, etc.
+  const riversURL =
+    'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson';
+ 
+  // Alternative rivers source
+  // The URL below contains major rivers globally.
+  const fallbackRiversURL =
+    'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson';
+ 
+  // =========================
+  // HELPERS
+  // =========================
+ 
+  async function fetchGeoJSON(url) {
+    const response = await fetch(url);
+ 
+    if (!response.ok) {
+      throw new Error(`Failed to load: ${url}`);
+    }
+ 
+    return await response.json();
+  }
+ 
+  function fitToGeoJSON(geojson) {
+    const bounds = new maplibregl.LngLatBounds();
+ 
+    function extendCoords(coords) {
+      if (typeof coords[0] === 'number') {
+        bounds.extend(coords);
+      } else {
+        coords.forEach(extendCoords);
+      }
+    }
+ 
+    geojson.features.forEach(feature => {
+      extendCoords(feature.geometry.coordinates);
+    });
+ 
+    map.fitBounds(bounds, {
+      padding: 40,
+      duration: 1000
+    });
+  }
+ 
+  // =========================
+  // MAP LAYERS
+  // =========================
+ 
+  map.on('load', async () => {
+ 
+    // -------------------------
+    // Germany boundary
+    // -------------------------
+ 
+    try {
+      const germanyGeoJSON = await fetchGeoJSON(germanyBoundaryURL);
+ 
+      map.addSource('germany-boundary', {
+        type: 'geojson',
+        data: germanyGeoJSON
+      });
+ 
+      map.addLayer({
+        id: 'germany-outline',
+        type: 'line',
+        source: 'germany-boundary',
+        paint: {
+          'line-color': '#111111',
+          'line-width': 3
+        }
+      });
+ 
+    } catch (error) {
+      console.error('Boundary loading failed:', error);
+    }
+ 
+    // -------------------------
+    // Rivers
+    // -------------------------
+ 
+    try {
+      const riversGeoJSON = await fetchGeoJSON(fallbackRiversURL);
+ 
+      // Filter rivers roughly intersecting Germany region
+      const germanyExtent = {
+        minLon: 5,
+        maxLon: 16,
+        minLat: 47,
+        maxLat: 56
+      };
+ 
+      const filteredFeatures = riversGeoJSON.features.filter(feature => {
+        if (!feature.geometry || !feature.geometry.coordinates) {
+          return false;
+        }
+ 
+        const coords = feature.geometry.coordinates;
+ 
+        return coords.some(coord => {
+          return (
+            coord[0] >= germanyExtent.minLon &&
+            coord[0] <= germanyExtent.maxLon &&
+            coord[1] >= germanyExtent.minLat &&
+            coord[1] <= germanyExtent.maxLat
+          );
+        });
+      });
+ 
+      const filteredGeoJSON = {
+        type: 'FeatureCollection',
+        features: filteredFeatures
+      };
+ 
+      map.addSource('major-rivers', {
+        type: 'geojson',
+        data: filteredGeoJSON
+      });
+ 
+      map.addLayer({
+        id: 'major-rivers-layer',
+        type: 'line',
+        source: 'major-rivers',
+        paint: {
+          'line-color': '#0b4fa2',
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            4, 1.5,
+            8, 3,
+            12, 5
+          ]
+        }
+      });
+ 
+      // River popups
+      map.on('click', 'major-rivers-layer', (e) => {
+        const props = e.features[0].properties;
+ 
+        const riverName =
+          props.name ||
+          props.NAME ||
+          props.featurecla ||
+          'Unnamed River';
+ 
+        new maplibregl.Popup()
+          .setLngLat(e.lngLat)
+          .setHTML(`
+            <strong>${riverName}</strong>
+          `)
+          .addTo(map);
+      });
+ 
+      map.on('mouseenter', 'major-rivers-layer', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+ 
+      map.on('mouseleave', 'major-rivers-layer', () => {
+        map.getCanvas().style.cursor = '';
+      });
+ 
+    } catch (error) {
+      console.error('River loading failed:', error);
+    }
+  });
+ 
+  // =========================
+  // USER UPLOADS
+  // =========================
+ 
+  const fileInput = document.getElementById('fileInput');
+ 
+  fileInput.addEventListener('change', async (event) => {
+ 
+    const file = event.target.files[0];
+ 
+    if (!file) {
+      return;
+    }
+ 
+    const extension = file.name.split('.').pop().toLowerCase();
+ 
+    try {
+ 
+      let geojson;
+ 
+      // ---------------------
+      // GEOJSON
+      // ---------------------
+ 
+      if (extension === 'geojson' || extension === 'json') {
+ 
+        const text = await file.text();
+        geojson = JSON.parse(text);
+      }
+ 
+      // ---------------------
+      // SHAPEFILE ZIP
+      // ---------------------
+ 
+      else if (extension === 'zip') {
+ 
+        geojson = await shp(file);
+      }
+ 
+      // ---------------------
+      // KMZ
+      // ---------------------
+ 
+      else if (extension === 'kmz') {
+ 
+        const zip = await JSZip.loadAsync(file);
+ 
+        let kmlText = null;
+ 
+        for (const filename of Object.keys(zip.files)) {
+          if (filename.endsWith('.kml')) {
+            kmlText = await zip.files[filename].async('text');
+            break;
+          }
+        }
+ 
+        if (!kmlText) {
+          throw new Error('No KML file found inside KMZ archive.');
+        }
+ 
+        const parser = new DOMParser();
+        const kml = parser.parseFromString(kmlText, 'text/xml');
+ 
+        geojson = toGeoJSON.kml(kml);
+      }
+ 
+      else {
+        alert('Unsupported file type.');
+        return;
+      }
+ 
+      // ---------------------
+      // ADD TO MAP
+      // ---------------------
+ 
+      const sourceId = 'uploaded-data';
+      const layerId = 'uploaded-layer';
+ 
+      if (map.getLayer(layerId)) {
+        map.removeLayer(layerId);
+      }
+ 
+      if (map.getSource(sourceId)) {
+        map.removeSource(sourceId);
+      }
+ 
+      map.addSource(sourceId, {
+        type: 'geojson',
+        data: geojson
+      });
+ 
+      // Determine geometry type
+      const firstFeature = geojson.features[0];
+      const geomType = firstFeature.geometry.type;
+ 
+      let layerType = 'circle';
+ 
+      if (geomType.includes('Line')) {
+        layerType = 'line';
+      }
+ 
+      if (geomType.includes('Polygon')) {
+        layerType = 'fill';
+      }
+ 
+      const layerConfig = {
+        id: layerId,
+        type: layerType,
+        source: sourceId,
+        paint: {}
+      };
+ 
+      if (layerType === 'circle') {
+        layerConfig.paint = {
+          'circle-radius': 5,
+          'circle-color': '#d22'
+        };
+      }
+ 
+      if (layerType === 'line') {
+        layerConfig.paint = {
+          'line-color': '#d22',
+          'line-width': 3
+        };
+      }
+ 
+      if (layerType === 'fill') {
+        layerConfig.paint = {
+          'fill-color': '#d22',
+          'fill-opacity': 0.3,
+          'fill-outline-color': '#880000'
+        };
+      }
+ 
+      map.addLayer(layerConfig);
+ 
+      fitToGeoJSON(geojson);
+ 
+      alert('Upload successful.');
+ 
+    } catch (error) {
+ 
+      console.error(error);
+      alert(`Upload failed: ${error.message}`);
+    }
+  });
+</script>
+ 
+</body>
+</html>
