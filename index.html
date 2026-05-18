@@ -248,7 +248,7 @@
     // -------------------------
  
     try {
-      const riversGeoJSON = await fetchGeoJSON(fallbackRiversURL);
+      const riversGeoJSON = await fetchGeoJSON(riversURL);
  
       // Filter rivers roughly intersecting Germany region
       const germanyExtent = {
